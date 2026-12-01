@@ -387,21 +387,23 @@ struct ServiceDetailView: View {
     /// 光把按钮禁掉等于让用户猜原因，要说清楚是「还没解析到」
     /// 还是「这个服务的日志里本来就没有地址」。
     private var webUIUnavailableHint: String {
+        // 用户可以在「编辑服务」里手填地址 —— 得告诉他们这条路
+        let manualHint = "可在设置里手动指定 WebUI 地址"
         let hasLogSource = !descriptor.logSources.isEmpty
         guard hasLogSource else {
-            return "该服务没有配置日志来源，无法从日志中解析 WebUI 地址"
+            return "该服务没有配置日志来源，无法从日志中解析 WebUI 地址。\(manualHint)"
         }
         let hasExtractor = descriptor.logSources.contains { $0.webUIKind != nil }
         guard hasExtractor else {
-            return "该服务的日志没有配置 WebUI 地址提取规则，无法自动解析"
+            return "该服务的日志没有配置 WebUI 地址提取规则，无法自动解析。\(manualHint)"
         }
         switch snapshot.status {
         case .running:
-            return "正在从日志中解析 WebUI 地址，请稍候或检查服务日志里是否打印了地址"
+            return "正在从日志中解析 WebUI 地址，请稍候或检查服务日志里是否打印了地址。\(manualHint)"
         case .stopped:
-            return "服务未运行，启动后才会从日志中解析 WebUI 地址"
+            return "服务未运行，启动后才会从日志中解析 WebUI 地址。\(manualHint)"
         default:
-            return "尚未解析到 WebUI 地址"
+            return "尚未解析到 WebUI 地址。\(manualHint)"
         }
     }
 

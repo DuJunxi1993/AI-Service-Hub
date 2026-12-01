@@ -120,6 +120,19 @@ other branch to push to.
   visible jump, and the panel can end up showing blank space below the last
   row. Use `.scrollPosition(id:anchor:)` — a binding SwiftUI maintains as the
   content grows.
+- **Never hardcode a container's host port.** The host port belongs to the
+  user (`-p 8080:5099`); the template only knows the **container-internal**
+  port (`BuiltinContainer.webUIContainerPort`). At runtime
+  `DockerContainer.hostPort(forContainerPort:)` maps it through the container's
+  *actual* published-port mapping, and `DockerCLI.environment(container:)`
+  reads `SNOWLUMA_WEBUI_PORT` in case the internal port was changed too.
+  A hardcoded `http://127.0.0.1:5099` silently breaks the moment the user
+  edits their compose file.
+- **The user-specified WebUI address wins over the log-derived one.**
+  `ServiceDescriptor.openURL` is the manual override; the resolution order in
+  `AppModel` is *user → logs → container port mapping*. Some services print
+  no address at all (SnowLuma) and some print one with a rotating token
+  (NapCat) — the manual field is the escape hatch for both.
 - **Never use `pgrep` to find processes.** On macOS 27 it misses processes
   spawned by GUI apps (verified: `pgrep -f "dsh web"` returns nothing while
   `ps -A` shows it). Use `ProcessInspector.snapshot()` and match in memory.

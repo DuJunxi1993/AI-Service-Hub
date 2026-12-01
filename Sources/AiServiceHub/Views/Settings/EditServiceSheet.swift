@@ -27,6 +27,8 @@ struct EditServiceSheet: View {
                         placeholder: "服务名称"
                     )
 
+                    webUISection
+
                     if draft.lifecycle == .managed {
                         autoStartSection
                     }
@@ -113,6 +115,39 @@ struct EditServiceSheet: View {
             Text("本程序启动或重启时，会自动拉起被勾选的服务。")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// WebUI 地址 —— 用户指定的地址**优先**于日志里解析出来的
+    ///
+    /// 有些服务的地址既不打印在日志里，也不固定（比如带 token 的临时地址），
+    /// 这时只能由用户手填。
+    private var webUISection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsTextFieldRow(
+                title: "WebUI 地址",
+                description: "点击「打开 WebUI」时使用；留空则尝试从日志里解析",
+                text: Binding(
+                    get: { draft.openURL?.absoluteString ?? "" },
+                    set: { newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespaces)
+                        draft.openURL = trimmed.isEmpty ? nil : URL(string: trimmed)
+                    }
+                ),
+                placeholder: "http://127.0.0.1:5099"
+            )
+
+            if draft.openURL != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                    Text("已手动指定，将**优先**于日志里解析到的地址。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
+                }
+            }
         }
     }
 

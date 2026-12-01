@@ -16,6 +16,8 @@ final class AppModel: ObservableObject {
 
     /// 发现的全部 Docker 容器
     @Published private(set) var allContainers: [DockerContainer] = []
+    /// 容器环境变量缓存（只有匹配到内置模板的容器才需要）
+    private var containerEnvironments: [String: [String: String]] = [:]
 
     /// Docker 是否可用
     @Published private(set) var dockerAvailable: Bool = false
@@ -183,11 +185,18 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // WebUI 地址：日志里解析出来的优先
-        if let url = await hub.webURL(for: descriptor.id) {
+        // WebUI 地址，三级优先：
+        // 1. **用户手动指定的** —— 用户填了就说明他知道自己要哪个地址
+        // 2. **日志里解析出来的** —— 适合地址带 token 的服务（NapCat）
+        // 3. **容器端口映射推导出来的** —— 适合地址固定的容器（SnowLuma）：
+        //    宿主端口由用户在 docker 侧决定（`-p 8080:5099`），
+        //    所以要按**实际发布**的映射换算，不能硬编码。
+        if let userURL = descriptor.openURL {
+            snapshot.webURL = userURL
+        } else if let url = await hub.webURL(for: descriptor.id) {
             snapshot.webURL = url
-        } else if snapshot.webURL == nil {
-            snapshot.webURL = await fallbackWebURL(for: descriptor)
+        } else if let url = containerWebUIURL(for: descriptor) {
+            snapshot.webURL = url
         }
 
         // 状态变化时记一条日志，便于排查「指示灯停在某个状态」这类问题
@@ -304,7 +313,56 @@ final class AppModel: ObservableObject {
         } catch {
             AppLog.warn("获取容器列表失败：\(error.localizedDescription)")
             allContainers = []
+            return
         }
+
+        // 内置模板容器要读环境变量（决定容器内的 WebUI 端口），
+        // 结果缓存 —— 只有容器集合变了才重新读
+        await refreshContainerEnvironments()
+    }
+
+    /// 读取匹配到内置模板的容器的环境变量
+    private func refreshContainerEnvironments() async {
+        var needed: Set<String> = []
+        for container in allContainers {
+            guard let preset = BuiltinContainer.preset(forContainer: container),
+                  preset.webUIPortEnvVar != nil
+            else { continue }
+            needed.insert(container.name)
+        }
+
+        // 不再需要的丢掉
+        for name in containerEnvironments.keys where !needed.contains(name) {
+            containerEnvironments.removeValue(forKey: name)
+        }
+
+        // 读不到就**不缓存** —— 下轮再试。
+        // （容器刚起时可能还 inspect 不到）
+        for name in needed where containerEnvironments[name] == nil {
+            let env = await docker.environment(container: name)
+            if !env.isEmpty {
+                containerEnvironments[name] = env
+            }
+        }
+    }
+
+    /// 按容器**实际发布**的端口映射推导 WebUI 地址
+    ///
+    /// 只有内置模板才知道「容器内哪个端口是 WebUI」；
+    /// 宿主端口则从 `docker ps` 的端口映射里换算，
+    /// 用户改了 `-p` 或改了容器内的端口都能跟上。
+    ///
+    /// 容器内部端口可能被环境变量改过（`SNOWLUMA_WEBUI_PORT=6000`），
+    /// 所以要用 `docker inspect` 读实际值 —— 结果缓存起来，
+    /// 不然每轮轮询都要起一个 docker 进程。
+    private func containerWebUIURL(for descriptor: ServiceDescriptor) -> URL? {
+        guard case .container(let spec) = descriptor.managed,
+              let container = allContainers.first(where: { $0.name == spec.containerName }),
+              let preset = BuiltinContainer.preset(forContainer: container)
+        else { return nil }
+
+        let environment = containerEnvironments[spec.containerName] ?? [:]
+        return preset.resolveWebUIURL(container: container, environment: environment)
     }
 
     // MARK: - 启停
@@ -553,13 +611,6 @@ final class AppModel: ObservableObject {
     }
 
     /// 兜底的 WebUI 地址
-    private func fallbackWebURL(for descriptor: ServiceDescriptor) async -> URL? {
-        if let url = await hub.webURL(for: descriptor.id) {
-            return url
-        }
-        return descriptor.openURL
-    }
-
     // MARK: - 统计
 
     /// 运行中的服务数

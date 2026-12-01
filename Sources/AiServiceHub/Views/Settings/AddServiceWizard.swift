@@ -256,6 +256,13 @@ struct AddServiceWizard: View {
                 placeholder: "myapp --serve"
             )
 
+            SettingsTextFieldRow(
+                title: "WebUI 地址",
+                description: "点击「打开 WebUI」时使用（可选）",
+                text: $openURLString,
+                placeholder: "http://127.0.0.1:8080"
+            )
+
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("经由 shell 执行", isOn: $shellMode)
                     .toggleStyle(.switch)
@@ -277,6 +284,23 @@ struct AddServiceWizard: View {
 
     private var containerForm: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // 内置容器模板
+            VStack(alignment: .leading, spacing: 6) {
+                Text("内置容器")
+                    .font(.system(size: 12, weight: .medium))
+                Text("选一个模板自动填好名称与 WebUI 地址；本程序只管理已存在的容器，不会创建新的。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+
+                VStack(spacing: 6) {
+                    ForEach(BuiltinContainer.allCases) { preset in
+                        builtinContainerRow(preset)
+                    }
+                }
+            }
+
+            Divider().opacity(0.3)
+
             if appModel.allContainers.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -292,22 +316,25 @@ struct AddServiceWizard: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("选择容器")
+                    Text("本机容器")
                         .font(.system(size: 12, weight: .medium))
-                    Text("本程序只管理已存在的容器，不会创建新的。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
 
                     Picker("", selection: $selectedContainerID) {
                         Text("未选择").tag(String?.none)
                         ForEach(appModel.allContainers) { container in
-                            Text("\(container.name)  ·  \(container.image)")
+                            Text(containerLabel(for: container))
                                 .tag(String?.some(container.id))
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
                     .frame(maxWidth: 380)
+                    .onChange(of: selectedContainerID) { _, newValue in
+                        guard let newValue,
+                              let container = appModel.allContainers.first(where: { $0.id == newValue })
+                        else { return }
+                        applyDefaults(for: container)
+                    }
                 }
             }
 
@@ -318,12 +345,98 @@ struct AddServiceWizard: View {
                 placeholder: "My Container"
             )
 
+            SettingsTextFieldRow(
+                title: "WebUI 地址",
+                description: "点击「打开 WebUI」时使用；留空则尝试从容器日志里解析",
+                text: $openURLString,
+                placeholder: "http://127.0.0.1:5099"
+            )
+
             Toggle("本程序退出时停止该容器", isOn: $stopOnAppQuit)
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.system(size: 12))
         }
     }
+
+    /// 内置容器模板的一行
+    private func builtinContainerRow(_ preset: BuiltinContainer) -> some View {
+        Button {
+            applyPreset(preset)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: preset.iconSymbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color(
+                        red: preset.accent.red,
+                        green: preset.accent.green,
+                        blue: preset.accent.blue
+                    ))
+                    .frame(width: 22)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(preset.displayName)
+                        .font(.system(size: 12, weight: .medium))
+                    Text(preset.note ?? "")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if let port = preset.webUIContainerPort {
+                    Text("容器内 \(port) 端口")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous)
+                    .fill(Color.secondary.opacity(0.07))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 容器在选择器里的显示文字（匹配到内置模板时打标记）
+    private func containerLabel(for container: DockerContainer) -> String {
+        guard BuiltinContainer.preset(forContainer: container) != nil else {
+            return "\(container.name)  ·  \(container.image)"
+        }
+        return "\(container.name)  ·  \(container.image)  ✓"
+    }
+
+    /// 选中内置模板：填好默认配置
+    private func applyPreset(_ preset: BuiltinContainer) {
+        name = preset.displayName
+
+        // 若本机正好有匹配的容器，直接选中它
+        if let match = appModel.allContainers.first(where: {
+            BuiltinContainer.preset(forContainer: $0) == preset
+        }) {
+            selectedContainerID = match.id
+            applyDefaults(for: match)
+        }
+    }
+
+    /// 选中容器：能匹配到内置模板就套用模板的默认值
+    ///
+    /// WebUI 地址**不预填** —— 宿主端口是用户在 docker 侧定的
+    /// （`-p 8080:5099`），运行时会从实际端口映射里解析。
+    private func applyDefaults(for container: DockerContainer) {
+        guard let preset = BuiltinContainer.preset(forContainer: container) else { return }
+        name = preset.displayName
+    }
+
 
     private var observedForm: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -387,16 +500,6 @@ struct AddServiceWizard: View {
         }
     }
 
-    /// 按容器名或镜像推断 WebUI 地址的提取规则
-    ///
-    /// NapCat 会在日志里打印带 token 的 WebUI 地址；
-    /// 其余容器暂无已知格式，留 nil（不提取）。
-    private static func webUIKind(forContainer container: DockerContainer) -> WebUIKind? {
-        let haystack = (container.name + " " + container.image).lowercased()
-        if haystack.contains("napcat") { return .napCat }
-        return nil
-    }
-
     // MARK: - 提交
 
     private func advance() {
@@ -447,7 +550,7 @@ struct AddServiceWizard: View {
                 managed: .process(spec),
                 probes: [.processPattern(spec.processMatch[0])],
                 logSources: logSources,
-                openURL: nil
+                openURL: URL(string: openURLString.trimmingCharacters(in: .whitespaces))
             )
 
         case .container:
@@ -455,12 +558,16 @@ struct AddServiceWizard: View {
                   let container = appModel.allContainers.first(where: { $0.id == selectedContainerID }) else {
                 return nil
             }
+            let preset = BuiltinContainer.preset(forContainer: container)
             return ServiceDescriptor(
                 name: trimmedName.isEmpty ? container.name : trimmedName,
                 lifecycle: .managed,
                 enabled: true,
                 autoStart: false,
-                appearance: Appearance(iconSymbol: "shippingbox.fill", accent: .cyan),
+                appearance: Appearance(
+                    iconSymbol: preset?.iconSymbol ?? "shippingbox.fill",
+                    accent: preset?.accent ?? .cyan
+                ),
                 managed: .container(ContainerSpec(
                     containerName: container.name,
                     composePath: nil,
@@ -472,10 +579,14 @@ struct AddServiceWizard: View {
                         id: "container-logs",
                         label: "容器日志",
                         containerName: container.name,
-                        webUIKind: Self.webUIKind(forContainer: container)
+                        webUIKind: preset?.webUIKind
                     )
                 ],
-                openURL: nil
+                // 用户填的地址优先；没填则留 nil ——
+                // 运行时会按容器实际发布的端口映射解析
+                openURL: URL(string: openURLString.trimmingCharacters(in: .whitespaces)),
+                note: preset?.note,
+                presetIdentifier: preset?.identifier
             )
 
         case .none:
